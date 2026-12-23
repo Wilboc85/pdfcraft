@@ -47,7 +47,14 @@ fn settings_of(d: &PrintDraft, looking: bool) -> Settings {
 
 impl PdfCraftApp {
     /// Open the Print dialog, preselecting the default printer and reading papers in the background.
-    pub fn open_print(&mut self) {
+    ///
+    /// What is being typed is committed first, as Save does, so the preview shows what prints (#10895).
+    /// The dialog doesn't open when the document refuses it: the user is told why, and fixes it on the page.
+    pub fn open_print(&mut self, ctx: &egui::Context) {
+        let Some((_, id)) = self.active_ids() else { return };
+        if !self.commit_typing_in(ctx, id) {
+            return;
+        }
         let Some((i, id)) = self.active_ids() else { return };
         #[cfg(not(target_arch = "wasm32"))]
         let (printers, listening) = if self.printer_source.is_some() {

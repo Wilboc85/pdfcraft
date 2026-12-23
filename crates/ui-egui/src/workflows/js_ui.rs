@@ -178,7 +178,7 @@ impl PdfCraftApp {
                         // The print dialog reads the active document throughout its lifetime.
                         // Keep the source selected; restoring the comparison tab would retarget it.
                         self.active = Some(i);
-                        self.open_print();
+                        self.open_print(ctx);
                     }
                 }
                 Request::GoToPage(p) => {

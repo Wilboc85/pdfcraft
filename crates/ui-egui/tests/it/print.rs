@@ -549,6 +549,54 @@ fn print_dialog_lays_out_sheets_and_saves_a_pdf() {
     assert_eq!(pdfcraft_model::pages(&doc).len(), 1);
 }
 
+/// The text of the page the `i`-th scripted Save wrote.
+fn saved_text(h: &Rig, i: usize) -> String {
+    let mut renderer = pdfcraft_render::PageRenderer::new(h.saved(i), Default::default());
+    let request = pdfcraft_render::RenderRequest { page: 0, kind: pdfcraft_render::RequestKind::Text, scale: 1.0, ..Default::default() };
+    renderer.render(request).text.expect("a text layer").plain_text()
+}
+
+/// A text box still being typed was left out of the preview and of the print (#10895).
+#[test]
+fn print_includes_the_text_box_still_being_typed() {
+    for typed_before_opening in [true, false] {
+        let mut h = harness();
+        assert!(h.execute("edit.text"));
+        h.run_steps(2);
+        let draft = pdfcraft_ui_egui::TextDraft::new(0, None, [20.0, 200.0, 220.0, 220.0], "Typed".into(), Default::default());
+        if typed_before_opening {
+            h.state_mut().views[0].session.content.draft = Some(draft);
+            h.open();
+            let id = h.state().views[0].id;
+            assert_eq!(h.state().session.get(id).unwrap().added().len(), 1, "the preview draws the document with the text");
+            h.pick(None);
+        } else {
+            h.open();
+            h.pick(None);
+            h.state_mut().views[0].session.content.draft = Some(draft);
+        }
+        h.ok();
+        assert!(!h.is_open());
+        assert!(saved_text(&h, 0).contains("Typed"), "typed before opening: {typed_before_opening}");
+    }
+}
+
+/// Print doesn't open over text the document refuses: its preview would lack that text.
+#[test]
+fn print_stays_closed_over_refused_text_and_keeps_it() {
+    let mut h = harness();
+    assert!(h.execute("edit.text"));
+    h.run_steps(2);
+    // The document has one page, so text for a tenth page is refused.
+    let draft = pdfcraft_ui_egui::TextDraft::new(9, None, [20.0, 200.0, 220.0, 220.0], "Typed".into(), Default::default());
+    h.state_mut().views[0].session.content.draft = Some(draft);
+    h.open();
+    assert!(!h.is_open());
+    assert!(crate::support::shown_notice(&h).is_some(), "the refusal is said");
+    let draft = h.state().views[0].session.content.draft.as_ref().map(|d| d.text.clone());
+    assert_eq!(draft.as_deref(), Some("Typed"), "the typed text is kept");
+}
+
 /// Pages picked beforehand are what the dialog offers to print (Acrobat's "Selected pages").
 #[test]
 fn print_dialog_prints_the_selected_pages() {
@@ -1505,7 +1553,8 @@ fn printer_list_refresh_resets_unoverridden_custom_paper_when_default_printer_ch
     assert_eq!(h.state().print_draft.paper_name(), "Special Label 300x500");
 
     // Open again: the fresh list has Laser Printer as the default.
-    h.state_mut().open_print();
+    let ctx_h = h.ctx.clone();
+    h.state_mut().open_print(&ctx_h);
     h.settle();
     // Laser Printer has no default paper, so paper should be a standard preset ("US Letter"), not Printer A's custom paper
     assert_ne!(h.state().print_draft.paper_name(), "Special Label 300x500");
@@ -1649,7 +1698,8 @@ fn adding_custom_paper_overrides_pending_driver_default() {
     assert_eq!(h.state().print_draft.paper_name(), "Card");
     let (w, h_pts) = h.state().print_draft.paper_size();
     assert!((w - 300.0).abs() < 0.01 && (h_pts - 500.0).abs() < 0.01);
-    h.state_mut().open_print();
+    let ctx_h = h.ctx.clone();
+    h.state_mut().open_print(&ctx_h);
     h.settle();
     assert_eq!(h.state().print_draft.paper_name(), "Card", "reopening keeps the explicit choice");
 }
@@ -1819,7 +1869,7 @@ fn print_opened_with(saved: Option<&str>) -> PdfCraftApp {
         restore(&mut app, saved);
     }
     app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
-    app.open_print();
+    app.open_print(&egui::Context::default());
     app
 }
 
@@ -1860,7 +1910,7 @@ fn print_preferences_survive_a_restart_but_the_jobs_own_choices_reset() {
 
     // Opened again in the same session: this job's choices, the layout's own options included,
     // start over; the rest carry on.
-    app.open_print();
+    app.open_print(&egui::Context::default());
     let d = &app.print_draft;
     assert_eq!((d.copies, d.which, d.range.as_str(), d.subset, d.reverse), (1, PrintWhich::All, "", Subset::All, false));
     assert_eq!((d.handling, d.orientation), (PrintHandling::Size, Orientation::Auto));
@@ -1874,7 +1924,7 @@ fn print_preferences_survive_a_restart_but_the_jobs_own_choices_reset() {
     app.print_draft.paper = a4;
     app.print_draft.set_handling(PrintHandling::Label);
     assert_eq!(app.print_draft.paper, LABEL_PAPER);
-    app.open_print();
+    app.open_print(&egui::Context::default());
     assert_eq!((app.print_draft.handling, app.print_draft.paper), (PrintHandling::Size, a4));
 
     let again = open(Some(&saved));
